@@ -33,7 +33,7 @@ public class LockingTable {
 	/** Number of Writer tasks updating the DB concurrently. */
 	static int numTasks			= 10;
 	/** Number of update statements per tasks. */
-	static int numQueriesPerTask 	= 100;
+	static int numQueriesPerTask 	= 800;
 	/**
 	 * These are the transactions issuing only write locks.
 	 */
@@ -53,7 +53,7 @@ public class LockingTable {
 	public static final int NOT_MODIFIED = -1;
 	
 	/** Shall we start the reader task?*/
-	boolean runReader = true;
+	boolean runReader = false;
 	/** Shall we start the writer task?*/
 	boolean runWriter = true;
 	
@@ -156,13 +156,7 @@ public class LockingTable {
 		start = System.currentTimeMillis();
 		
 		//wait for the tasks to finish
-		while(!executor.isTerminated()) {
-			try {
-				Thread.sleep(100);
-			} catch (InterruptedException e) {
-				e.printStackTrace();
-			}
-		}
+		while(!executor.isTerminated()) {}
 		stop = System.currentTimeMillis();
 		System.out.println("[DONE] Task execution after roughly "+(stop-start)+" ms finished: "+tasksFinished+" of "+numTasks);
 	}

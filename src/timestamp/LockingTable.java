@@ -7,6 +7,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * 
@@ -35,7 +36,7 @@ public class LockingTable {
 	/** Number of Writer tasks updating the DB concurrently. */
 	static int numTasks			= 10;
 	/** Number of update statements per tasks. */
-	static int numQueriesPerTask 	= 900;
+	static int numQueriesPerTask 	= 100;
 	/**
 	 * These are the transactions issuing only write locks.
 	 */
@@ -55,7 +56,7 @@ public class LockingTable {
 	public static final int NOT_MODIFIED = -1;
 	
 	/** Shall we start the reader task?*/
-	boolean runReader = false;
+	boolean runReader = true;
 	/** Shall we start the writer task?*/
 	boolean runWriter = true;
 
@@ -97,7 +98,7 @@ public class LockingTable {
 	/** Table lock for serial execution. */
 	private final Semaphore table_lock = new Semaphore(1, true);//only one Table can access, FIFO guarantee.
 	long TIME_OUT = 5;//seconds
-	private Transaction[] lockHolders;
+	private AtomicReferenceArray<Transaction> lockHolders;
 	// private boolean run_reader;
 	
 	public LockingTable(final int isolation_level){
@@ -109,7 +110,7 @@ public class LockingTable {
 		this.tableData 		= new double[numTuples][3];	//three attributes
 		this.rowLocks 		= new Semaphore[numTuples];	//one for each tuple
 
-		this.lockHolders 	= new Transaction[numTuples];
+		this.lockHolders 	= new AtomicReferenceArray<Transaction>(numTuples);
 		
 		System.out.print("Creating DB ");
 		//insert data and prepare locks
@@ -164,13 +165,7 @@ public class LockingTable {
 		start = System.currentTimeMillis();
 		
 		//wait for the tasks to finish
-		while(!executor.isTerminated()) {
-			try {
-				Thread.sleep(100);
-			} catch (InterruptedException e) {
-				e.printStackTrace();
-			}
-		}
+		while(!executor.isTerminated()) {}
 		stop = System.currentTimeMillis();
 		System.out.println("[DONE] Task execution after roughly "+(stop-start)+" ms finished: "+tasksFinished+" of "+numTasks);
 	}
@@ -178,15 +173,12 @@ public class LockingTable {
 	public static void main(String[] args){
 		//Config the infrastructure
 		
-		// true favor younger, false favor older
-		favour_younger_or_older = false;
-		
 		int isolation_level;
 		//isolation_level = USE_TABLE_LOCKS;
 		isolation_level = REPEATABLE_READ;
 		// isolation_level = READ_COMMITED;
 		//isolation_level = READ_UN_COMMITED;
-		LockingTable.numTasks = 10;// On my machine 10 tasks is enough plenty of deadlocks for REPEATABLE_READ isolation level. XXX-set it before creating LockingTable
+		// LockingTable.numTasks = 10;// On my machine 10 tasks is enough plenty of deadlocks for REPEATABLE_READ isolation level. XXX-set it before creating LockingTable
 		
 		//Create DB
 		LockingTable b = new LockingTable(isolation_level);
@@ -256,41 +248,37 @@ public class LockingTable {
 	 * @param tid
 	 */
 	public void getReadLock(final int tid, Transaction t){
-		try {
-			if (favour_younger_or_older) {
-				Transaction holder = this.lockHolders[tid];
-				// me younger, abort the other
-				if (Objects.nonNull(holder) && holder.timestamp < t.timestamp) {
-					holder.wound();
-				}
-				// have to check wound, because other can abort me
-				while (true) {
-					t.checkWounded();
-					if (this.rowLocks[tid].tryAcquire(TIME_OUT, TimeUnit.MILLISECONDS)) {
-						t.readLockGranted(tid);
-						this.lockHolders[tid] = t;
-						break;
-					}
-				}
-			} else {
-				// wait die
-				Transaction holder = this.lockHolders[tid];
-				// me older, abort the other
-				if (Objects.nonNull(holder) && holder.timestamp > t.timestamp) {
-					holder.wound();
-				}
-				// have to check wound, because other can abort me
-				while (true) {
-					t.checkWounded();
-					if (this.rowLocks[tid].tryAcquire(TIME_OUT, TimeUnit.MILLISECONDS)) {
-						t.readLockGranted(tid);
-						this.lockHolders[tid] = t;
-						break;
-					}
+		if (favour_younger_or_older) {
+			Transaction holder = this.lockHolders.get(tid);
+			// me younger, abort the other
+			if (Objects.nonNull(holder) && holder.timestamp < t.timestamp) {
+				holder.wound();
+			}
+			// have to check wound, because other can abort me
+			while (true) {
+				t.checkWounded();
+				if (this.rowLocks[tid].tryAcquire()) {
+					t.readLockGranted(tid);
+					this.lockHolders.set(tid, t);
+					break;
 				}
 			}
-		} catch (InterruptedException e) {
-			e.printStackTrace();
+		} else {
+			// wait die
+			Transaction holder = this.lockHolders.get(tid);
+			// me older, abort the other
+			if (Objects.nonNull(holder) && holder.timestamp > t.timestamp) {
+				holder.wound();
+			}
+			// have to check wound, because other can abort me
+			while (true) {
+				t.checkWounded();
+				if (this.rowLocks[tid].tryAcquire()) {
+					t.readLockGranted(tid);
+					this.lockHolders.set(tid, t);
+					break;
+				}
+			}
 		}
 	}
 	
@@ -300,40 +288,36 @@ public class LockingTable {
 	 * @param tid
 	 */
 	public void getWriteLock(final int tid,  Transaction t){
-		try {
-			if (favour_younger_or_older) {
-				Transaction holder = this.lockHolders[tid];
-				// me younger, me abort the other
-				if (Objects.nonNull(holder) && holder.timestamp < t.timestamp) {
-					holder.wound();
-				}
-				// me have to check wound, because other can abort me
-				while (true) {
-					t.checkWounded();
-					if (this.rowLocks[tid].tryAcquire(numTasks, TIME_OUT, TimeUnit.MILLISECONDS)) {
-						t.writeLockGranted(tid);
-						this.lockHolders[tid] = t;
-						break;
-					}
-				}
-			} else {
-				Transaction holder = this.lockHolders[tid];
-				// me older, abort the other
-				if (Objects.nonNull(holder) && holder.timestamp > t.timestamp) {
-					holder.wound();
-				}
-				// me have to check wound, because other can abort me
-				while (true) {
-					t.checkWounded();
-					if (this.rowLocks[tid].tryAcquire(numTasks, TIME_OUT, TimeUnit.MILLISECONDS)) {
-						t.writeLockGranted(tid);
-						this.lockHolders[tid] = t;
-						break;
-					}
+		if (favour_younger_or_older) {
+			Transaction holder = this.lockHolders.get(tid);
+			// me younger, me abort the other
+			if (Objects.nonNull(holder) && holder.timestamp < t.timestamp) {
+				holder.wound();
+			}
+			// me have to check wound, because other can abort me
+			while (true) {
+				t.checkWounded();
+				if (this.rowLocks[tid].tryAcquire(numTasks)) {
+					t.writeLockGranted(tid);
+					this.lockHolders.set(tid, t);
+					break;
 				}
 			}
-		} catch (InterruptedException e) {
-			e.printStackTrace();
+		} else {
+			Transaction holder = this.lockHolders.get(tid);
+			// me older, abort the other
+			if (Objects.nonNull(holder) && holder.timestamp > t.timestamp) {
+				holder.wound();
+			}
+			// me have to check wound, because other can abort me
+			while (true) {
+				t.checkWounded();
+				if (this.rowLocks[tid].tryAcquire(numTasks)) {
+					t.writeLockGranted(tid);
+					this.lockHolders.set(tid, t);
+					break;
+				}
+			}
 		}
 	}
 	
@@ -343,7 +327,7 @@ public class LockingTable {
 	 */
 	public void releaseReadLock(final int tid){
 		this.rowLocks[tid].release(1);
-		this.lockHolders[tid] = null;
+		this.lockHolders.set(tid, null);
 	}
 	
 	/**
@@ -352,7 +336,7 @@ public class LockingTable {
 	 */
 	public void releaseWriteLock(final int tid){
 		this.rowLocks[tid].release(numTasks);
-		this.lockHolders[tid] = null;
+		this.lockHolders.set(tid, null);
 	}
 	
 	//You can play with these functions, but be careful. 

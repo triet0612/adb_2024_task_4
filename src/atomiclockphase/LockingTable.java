@@ -53,7 +53,7 @@ public class LockingTable {
 	public static final int NOT_MODIFIED = -1;
 	
 	/** Shall we start the reader task?*/
-	boolean runReader = false;
+	boolean runReader = true;
 	/** Shall we start the writer task?*/
 	boolean runWriter = true;
 	
@@ -156,13 +156,7 @@ public class LockingTable {
 		start = System.currentTimeMillis();
 		
 		//wait for the tasks to finish
-		while(!executor.isTerminated()) {
-			try {
-				Thread.sleep(100);
-			} catch (InterruptedException e) {
-				e.printStackTrace();
-			}
-		}
+		while(!executor.isTerminated()) {}
 		stop = System.currentTimeMillis();
 		System.out.println("[DONE] Task execution after roughly "+(stop-start)+" ms finished: "+tasksFinished+" of "+numTasks);
 	}

@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public abstract class Transaction implements Runnable{
 	// create timestamp
-	public final long timestamp = System.nanoTime();
+	public long timestamp = System.nanoTime();
 	
 	/**
 	 * In this list you should manage all the read locks the transaction currently holds.

@@ -85,6 +85,10 @@ public class Reader extends Transaction {
 						else
 							System.err.println("Found non_repeatable reads "+this.non_repeatable.size());
 					}
+					// reset timestamp
+					this.timestamp = System.nanoTime();
+					// clear locks
+					myReadLocks.clear();
 					break;
 				} catch (TransactionWoundedException e) {
 					rollback();

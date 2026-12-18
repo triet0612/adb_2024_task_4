@@ -2,7 +2,6 @@ package timestamp;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -153,8 +152,8 @@ public class Writer extends Transaction  {
 		for(int i=0;i<this.myWriteLocks.size();i++) {
 			//XXX assumes that index i belongs to the same tuple
 			int tid = this.myWriteLocks.get(i);
-			double[] beforeimg = this.beforeImages.get(i);
-			if (Objects.nonNull(beforeimg)) {
+			if (this.beforeImages.size() > i) {
+				double[] beforeimg = this.beforeImages.get(i);
 				this.table.restoreOldTupleValues(beforeimg, tid);//order is important
 			}
 			this.table.releaseWriteLock(tid);
